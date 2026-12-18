@@ -27,7 +27,7 @@ app.get("/health", (_req, res) => {
 });
 
 // Sidereal calculation route called by Supabase generate-reading
-app.post("/sidereal", (req, res) => {
+app.post("/sidereal", async (req, res) => {
   try {
     const requiredKey = process.env.EPHEMERIS_API_KEY;
     if (requiredKey) {
@@ -58,16 +58,33 @@ app.post("/sidereal", (req, res) => {
     );
 
     const flags = swisseph.SEFLG_SWIEPH | swisseph.SEFLG_SIDEREAL;
-    const bodies = [];
+    const SIGN_NAMES = [
+  "Aries", "Taurus", "Gemini", "Cancer", "Leo", "Virgo",
+  "Libra", "Scorpio", "Sagittarius", "Capricorn", "Aquarius", "Pisces",
+];
 
-    for (const p of PLANET_MAP) {
-      swisseph.swe_calc_ut(jdUt, p.id, flags, (result) => {
-        if (!result.error && typeof result.longitude === "number") {
-          const lon = norm360(result.longitude + (p.offsetDeg || 0));
-          bodies.push({ planet: p.name, siderealLon: lon });
-        }
+const bodies = await Promise.all(
+  PLANET_MAP.map((p) => new Promise((resolve, reject) => {
+    swisseph.swe_calc_ut(jdUt, p.id, flags, (result) => {
+      if (result.error || typeof result.longitude !== "number") {
+        reject(new Error(result.error || `No longitude for ${p.name}`));
+        return;
+      }
+
+      const siderealLon = norm360(
+        result.longitude + (p.offsetDeg || 0)
+      );
+      const signIndex = Math.floor(siderealLon / 30);
+
+      resolve({
+        planet: p.name,
+        siderealLon,
+        sign: SIGN_NAMES[signIndex],
+        degreeInSign: siderealLon % 30,
       });
-    }
+    });
+  }))
+);
 
     let lagnaSiderealLon = null;
     if (hasExactTime && typeof lat === "number" && typeof lng === "number") {
@@ -79,8 +96,12 @@ app.post("/sidereal", (req, res) => {
         }
       });
     }
+    const sunSign = bodies.find((body) => body.planet === "Ravi")?.sign;
+const moonRashi = bodies.find((body) => body.planet === "Chandra")?.sign;
 
-    return res.json({ bodies, lagnaSiderealLon });
+return res.json({ bodies, sunSign, moonRashi, lagnaSiderealLon });
+    
+
   } catch (err) {
     return res.status(500).json({ error: err.message || "Ephemeris error" });
   }
